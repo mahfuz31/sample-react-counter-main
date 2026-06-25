@@ -1,0 +1,176 @@
+Implemented a CI/CD pipeline for a React Counter App using Docker and Jenkins, integrating 
+SonarQube for code quality analysis and Trivy for container vulnerability scanning with automated build, scan, 
+and image push.
+
+
+
+GitHub Link: https://github.com/MdRasel0/bcc-training
+                     https://github.com/MdRasel0/bcc-training
+
+Job-01:
+Install Docker Engine: 
+
+Step-01: Update apt & install prerequisites
+$ sudo apt-get update -y
+$ sudo apt-get install -y ca-certificates curl gnupg lsb-release
+
+Step-02: Add Docker’s official GPG key
+$ sudo install -m 0755 -d /etc/apt/keyrings
+$ curl -fsSL https://download.docker.com/linux/ubuntu/gpg | \
+sudo gpg --dearmor -o /etc/apt/keyrings/docker.gpg
+$ sudo chmod a+r /etc/apt/keyrings/docker.gpg
+
+Step-03: Set up the repository
+$ echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.gpg] https://download.docker.com/linux/ubuntu $(. /etc/os-release && echo $UBUNTU_CODENAME) stable" | \
+sudo tee /etc/apt/sources.list.d/docker.list > /dev/null
+
+Step-04: Install Docker Engine + CLI + containerd + compose plugin
+$ sudo apt-get update -y
+$ sudo apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+
+Step-05: Post-install: run docker without sudo (log out/in after this)
+$ sudo usermod -aG docker $USER
+
+Step-06: Check docker version
+$ docker -v
+
+
+Job-02:
+Running Jenkins in Docker:
+
+Step-01: Create a Docker network so Jenkins can talk to SonarQube easily
+$ sudo docker network create --driver=bridge --subnet=192.168.4.0/24 --gateway=192.168.4.1 dev-network
+
+Step-02:Run Jenkins with persistent volumes
+$ sudo mkdir -p /srv/jenkins_home
+$ sudo chown -R 1000:1000 /srv/jenkins_home
+$ sudo docker run -d --name jenkins \
+  --restart unless-stopped \
+  --user root \
+  -p 8080:8080 \
+  -p 50000:50000 \
+  -v /var/run/docker.sock:/var/run/docker.sock \
+  -v /usr/bin/docker:/usr/bin/docker \
+  -v /usr/bin/trivy:/usr/bin/trivy \
+  -v /srv/jenkins_home:/var/jenkins_home \
+  --network dev-network \
+  jenkins/jenkins:lts
+
+
+Step-03: Grab the initial admin password
+$ sudo docker exec -it jenkins cat /var/jenkins_home/secrets/initialAdminPassword
+
+Step-04:
+Checking---------
+172.16.209.122:8080
+
+Recommended Jenkins plugins Pipeline -----
+1.Git plugin
+2.NodeJS (to install Node for React builds)
+3.Docker Pipeline (optional)
+4.SonarQube Scanner
+
+Configure Node.js tool Manage Jenkins → Tools → NodeJS installations Add: Name: Node-18 (or Node-20) > “Install automatically” > Apply > Save 
+
+
+Jb-03:
+Run SonarQube (Community) in Docker
+
+Step-01:Increase virtual memory map count (needed by Elasticsearch inside SonarQube)
+$ sudo sysctl -w vm.max_map_count=524288
+$ sudo sysctl -w fs.file-max=131072
+
+Step-02: Make persistent across reboots
+$ echo 'vm.max_map_count=524288' | sudo tee -a /etc/sysctl.conf
+$ sudo sysctl -p
+
+$ sudo mkdir -p /srv/sonarqube/{data,logs,extensions} && \
+sudo chown -R 1000:1000 /srv/sonarqube && \
+sudo chmod -R u+rwX,go-rwx /srv/sonarqube
+
+$ docker rm -f sonarqube 2>/dev/null || true
+$ sudo docker run -d --name sonarqube \
+  --restart unless-stopped \
+  -p 9000:9000 \
+  -v /srv/sonarqube/data:/opt/sonarqube/data \
+  -v /srv/sonarqube/logs:/opt/sonarqube/logs \
+  -v /srv/sonarqube/extensions:/opt/sonarqube/extensions \
+  --network dev-network \
+  sonarqube:community
+
+
+Step-03: Set new password → admin / admin 
+Checking---------
+172.16.209.122:9000
+
+
+After login SonarQube---
+Create a Project manually (e.g., key react-counter) and generate a project token (classic token).
+
+Create a local project → Project Display Name → React Counter →  Project Key → react-counter → Main branch name (main) → Next 
+
+Then generate Classic Token ---
+My Account > Security > Generate Tokens > Name (react-counter-token) > Type(Global analysis token) > Expires in (No expiration) > Generate
+
+sqa_0b52ad13e4430b076c5496934c852ec3a26dd243
+
+In jenkins----
+Manage Jenkins → System > Add SonarQube → name Sonarqube > Server URL:http://172.16.209.122:9000 > Server authentication token
+
+Server authentication token:
+Manage jenkins → add cridentials → username with password > next >  Paste your Classic Token you generated earlier > ID: sonarqube3 > Create
+
+Manage Jenkins → Tools > SonarQube Scanner → Add installation → Check “Install automatically”. Name: SonarScanner > Apply > save
+
+
+Job-04:
+Install Trivy (Aqua Security) on Ubuntu:
+
+Step-01:
+$ sudo apt-get update -y
+$ sudo wget -qO - https://aquasecurity.github.io/trivy-repo/deb/public.key | gpg --dearmor | sudo tee /usr/share/keyrings/trivy.gpg > /dev/null
+
+$ sudo echo "deb [signed-by=/usr/share/keyrings/trivy.gpg] https://aquasecurity.github.io/trivy-repo/deb $(lsb_release -sc) main" | sudo tee /etc/apt/sources.list.d/trivy.list
+
+$ sudo apt-get update -y
+$ sudo apt-get install -y trivy
+$ trivy --version
+
+Job-05: 
+Pipeline configuration
+
+
+
+
+
+
+
+
+
+
+Step-01:
+Step-01:
+Step-01:
+
+
+
+
+
+
+
+
+SonarQube Cridential:
+User: admin
+Password: Admin@123#admin123
+
+
+
+
+sqa_bb8d41ba093be0a1245774b076a63a406062709f
+
+
+
+
+
+
+

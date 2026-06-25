@@ -1,0 +1,293 @@
+1bf67a34204f419a83e6ddc2bf62b86d
+
+SonarQube: sqa_a4fbefd1c57c3422f16468d242e10a31b6b5b407
+
+Step-01: Update APT & Install Prerequisites
+This ensures your system can handle secure downloads over HTTPS and manage repository definitions.
+
+sudo apt-get update -y
+sudo apt-get install -y ca-certificates curl gnupg lsb-release
+
+Step-02: Add Docker’s Official GPG Key
+This creates the secure keyrings directory, fetches Docker's public key, and sets read permissions for all users so APT can access it.
+
+
+sudo install -m 0755 -d /etc/apt/keyrings
+curl -fsSL https://download.docker.com/linux/ubuntu/gpg | sudo gpg --dearmor -o /etc/apt/keyrings/docker.gpg
+sudo chmod a+r /etc/apt/keyrings/docker.gpg
+
+Step-03: Set Up the Repository
+This dynamically detects your system architecture (e.g., amd64) and OS codename (e.g., jammy), then creates the source configuration file.
+
+
+echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.gpg] https://download.docker.com/linux/ubuntu $(. /etc/os-release && echo ${UBUNTU_CODENAME:-$VERSION_CODENAME}) stable" | sudo tee /etc/apt/sources.list.d/docker.list > /dev/null
+Note: Added ${UBUNTU_CODENAME:-$VERSION_CODENAME} as a minor fallback safety tweak just in case standard environment variables vary slightly across base images, guaranteeing it pulls jammy correctly.
+
+Step-04: Install Docker Engine + CLI + Components
+Update the package index to register the newly added Docker repository, then install the core packages along with Buildx and Compose.
+
+sudo apt-get update -y
+sudo apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+
+Step-05: Post-Install Configuration (Run without sudo)
+Add your current user to the docker group.
+
+sudo usermod -aG docker $USER or sudo usermod -aG docker mahfuz
+⚠️ Crucial: To apply these group changes, you must either log out and log back into your terminal or run this command to refresh your current shell session immediately:
+
+
+newgrp docker
+Step-06: Verify Installation
+Verify that the daemon and CLI are functional by checking the version.
+
+
+docker --version
+
+-----------------------Job-02: Running Jenkins in Docker---------------------------
+
+Step-01: Create the Isolated Docker Network
+This establishes a dedicated bridge network with static routing so Jenkins and SonarQube can safely resolve each other via internal container names instead of relying on shifting IP addresses.
+
+Bash
+sudo docker network create --driver=bridge --subnet=192.168.4.0/24 --gateway=192.168.4.1 dev-network
+Step-02: Provision Storage and Run Jenkins
+We pre-create the persistent directory, map permissions to the standard Jenkins container user (1000:1000), and mount critical sockets so Jenkins can build Docker images inside itself.
+
+Bash
+sudo mkdir -p /srv/jenkins_home
+sudo chown -R 1000:1000 /srv/jenkins_home
+
+sudo docker run -d --name jenkins \
+  --restart unless-stopped \
+  --user root \
+  -p 8080:8080 \
+  -p 50000:50000 \
+  -v /var/run/docker.sock:/var/run/docker.sock \
+  -v /usr/bin/docker:/usr/bin/docker \
+  -v /usr/bin/trivy:/usr/bin/trivy \
+  -v /srv/jenkins_home:/var/jenkins_home \
+  --network dev-network \
+  jenkins/jenkins:lts
+Step-03: Retrieve Initial Setup Password
+Execute this to view the setup unlock key:
+
+Bash
+sudo docker exec -it jenkins cat /var/jenkins_home/secrets/initialAdminPassword
+Step-04: UI Verification & Initial Plugin Setup
+Navigate to: http://172.16.208.86:8080
+
+Select "Install suggested plugins".
+
+Once inside, go to Manage Jenkins → Plugins → Available Plugins and install:
+
+Git plugin
+
+NodeJS
+
+Docker Pipeline
+
+SonarQube Scanner
+
+Configure Node.js Tool:
+
+Go to Manage Jenkins → Tools → Scroll to NodeJS installations → Click Add NodeJS.
+
+Name: Node-18 (or Node-20)
+
+Check "Install automatically" (Select version Node 18.x or 20.x from the dropdown).
+
+Click Apply and Save.
+
+Job-03: Run SonarQube (Community) in Docker
+Step-01: Optimize Host Kernel Limits
+SonarQube uses an embedded Elasticsearch instance which requires high virtual memory and file descriptor allocations to run stably without crashing.
+
+Bash
+sudo sysctl -w vm.max_map_count=524288
+sudo sysctl -w fs.file-max=131072
+
+# Make changes permanent across reboots
+echo 'vm.max_map_count=524288' | sudo tee -a /etc/sysctl.conf
+sudo sysctl -p
+Step-02: Provision Storage & Run SonarQube
+Bash
+sudo mkdir -p /srv/sonarqube/{data,logs,extensions}
+sudo chown -R 1000:1000 /srv/sonarqube
+sudo chmod -R u+rwX,go-rwx /srv/sonarqube
+
+# Clean existing conflicts and run container
+sudo docker rm -f sonarqube 2>/dev/null || true
+
+sudo docker run -d --name sonarqube \
+  --restart unless-stopped \
+  -p 9000:9000 \
+  -v /srv/sonarqube/data:/opt/sonarqube/data \
+  -v /srv/sonarqube/logs:/opt/sonarqube/logs \
+  -v /srv/sonarqube/extensions:/opt/sonarqube/extensions \
+  --network dev-network \
+  sonarqube:community
+Step-03: SonarQube & Jenkins Integration Configuration
+Navigate to: http://172.16.208.86:9000
+
+Log in with Default Credentials: Username: admin | Password: admin
+
+Update your password when prompted (e.g., using your noted password: Admin@123#admin123).
+
+Create the Project:
+
+Create a local project → Display Name: React Counter → Project Key: react-counter → Main branch: main → click Next.
+
+Generate Token:
+
+Go to My Account → Security → Generate Tokens.
+
+Name: react-counter-token
+
+Type: Global analysis token
+
+Expires in: No expiration
+
+Click Generate and copy the key (e.g., your key sqa_bb8d41ba093be0a1245774b076a63a406062709f).
+
+Link Token inside Jenkins:
+
+Go to Manage Jenkins → Credentials → System → Global credentials (unrestricted) → Add Credentials.
+
+Kind: Secret text (Note: Since it is a token, select Secret Text instead of Username/Password).
+
+Secret: Paste your SonarQube classic token.
+
+ID: sonarqube3
+
+Click Create.
+
+Configure SonarQube Server Link:
+
+Go to Manage Jenkins → System → Locate SonarQube servers.
+
+Click Add SonarQube.
+
+Name: Sonarqube
+
+Server URL: http://192.168.4.1:9000 (Using the gateway/bridge IP ensures internal network stability, though your public IP http://172.16.209.122:9000 works if routing is open).
+
+Server authentication token: Select the sonarqube3 credential.
+
+Click Apply and Save.
+
+Configure Scanner Tool:
+
+Go to Manage Jenkins → Tools → SonarQube Scanner installations.
+
+Click Add SonarQube Scanner.
+
+Name: SonarScanner
+
+Check "Install automatically".
+
+Click Apply and Save.
+
+Job-04: Install Trivy Security Scanner on Host
+This ensures Aqua Security's Trivy is natively available on the host machine and accessible via the volume mounts you configured for the Jenkins container.
+
+Bash
+sudo apt-get update -y
+
+# Download and register Aqua Security's GPG keyring safely
+curl -fsSL https://aquasecurity.github.io/trivy-repo/deb/public.key | gpg --dearmor | sudo tee /usr/share/keyrings/trivy.gpg > /dev/null
+
+# Set up stable repository list
+echo "deb [signed-by=/usr/share/keyrings/trivy.gpg] https://aquasecurity.github.io/trivy-repo/deb $(lsb_release -sc) main" | sudo tee /etc/apt/sources.list.d/trivy.list
+
+sudo apt-get update -y
+sudo apt-get install -y trivy
+
+# Verify binary availability
+trivy --version
+Job-05: Jenkins Pipeline Configuration
+Create a new Pipeline item in Jenkins named react-counter-pipeline. Under the Pipeline Definition, choose Pipeline script and paste this clean, automated script:
+
+Groovy
+pipeline {
+    agent any
+
+    tools {
+        nodejs 'Node-18'
+        sonarScanner 'SonarScanner'
+    }
+
+    environment {
+        // Points to the structural engine inside Jenkins system config
+        SONAR_SERVER_ENV = 'Sonarqube' 
+    }
+
+    stages {
+        stage('Clone Repository') {
+            steps {
+                echo 'Fetching source code files...'
+                // Replace with your targeted Git repository URL and branch configuration
+                git branch: 'main', url: 'https://github.com/your-username/react-counter.git'
+            }
+        }
+
+        stage('Install Dependencies') {
+            steps {
+                echo 'Initializing Node modules dependencies installation...'
+                sh 'npm install'
+            }
+        }
+
+        stage('Trivy File System Scan') {
+            steps {
+                echo 'Scanning source repository configuration for vulnerabilities...'
+                // Scans directory for vulnerabilities and logs out failures cleanly
+                sh 'trivy fs --exit-code 0 --severity HIGH,CRITICAL .'
+            }
+        }
+
+        stage('SonarQube Code Analysis') {
+            steps {
+                echo 'Injecting build markers and routing to SonarQube scanner engine...'
+                withSonarQubeEnv("${env.SONAR_SERVER_ENV}") {
+                    sh """
+                        sonar-scanner \
+                        -Dsonar.projectKey=react-counter \
+                        -Dsonar.projectName="React Counter" \
+                        -Dsonar.sources=. \
+                        -Dsonar.exclusions=**/node_modules/**,**/*.spec.js \
+                        -Dsonar.javascript.lcov.reportPaths=coverage/lcov.info
+                    """
+                }
+            }
+        }
+
+        stage('Build Application') {
+            steps {
+                echo 'Compiling clean deployment bundle production build files...'
+                sh 'npm run build --if-present'
+            }
+        }
+    }
+
+    post {
+        success {
+            echo 'Pipeline executed perfectly. Delivery package ready.'
+        }
+        failure {
+            echo 'Pipeline run aborted due to failure. Check execution logs above.'
+        }
+    }
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
